@@ -359,3 +359,12 @@ ALTER TABLE public.discount_rules ADD CONSTRAINT discount_rules_check1
 
 -- 2026-12-02: ألوان مخصصة لعناصر المتجر (مظهر المتجر) — migration store_appearance_element_colors
 ALTER TABLE public.store_appearance ADD COLUMN IF NOT EXISTS element_colors jsonb NOT NULL DEFAULT '{}'::jsonb;
+
+-- 2026-12-02: تفعيل RLS على ranks/rank_categories (سياسة service_role فقط) + سحب صلاحية القراءة من anon/authenticated على الـ Materialized Views — migration rls_ranks_and_mv_privileges
+ALTER TABLE public.ranks ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.rank_categories ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS service_role_all_ranks ON public.ranks;
+CREATE POLICY service_role_all_ranks ON public.ranks AS PERMISSIVE FOR ALL TO public USING ((( SELECT auth.role() AS role) = 'service_role'::text)) WITH CHECK ((( SELECT auth.role() AS role) = 'service_role'::text));
+DROP POLICY IF EXISTS service_role_all_rank_categories ON public.rank_categories;
+CREATE POLICY service_role_all_rank_categories ON public.rank_categories AS PERMISSIVE FOR ALL TO public USING ((( SELECT auth.role() AS role) = 'service_role'::text)) WITH CHECK ((( SELECT auth.role() AS role) = 'service_role'::text));
+REVOKE ALL ON public.mv_leaderboard_activity, public.mv_leaderboard_referral, public.mv_leaderboard_topup, public.mv_top_purchased_products FROM anon, authenticated;
