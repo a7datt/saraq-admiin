@@ -14954,6 +14954,7 @@ ${responseText}`);
         "marquee_enabled", "marquee_text",
         "font_scale", "font_size_cat", "font_size_sub", "font_size_subsub", "font_size_prod", "font_size_pay",
         "element_colors",
+        "category_search_enabled", "floating_support_enabled", "floating_social_enabled", "social_links", "bottom_nav_style",
       ];
       const payload: any = { id: 1, updated_at: new Date().toISOString() };
       for (const key of allowed) if (req.body[key] !== undefined) payload[key] = req.body[key];
@@ -14993,6 +14994,27 @@ ${responseText}`);
           clean[k] = v.toLowerCase();
         }
         payload.element_colors = clean;
+      }
+
+      for (const k of ["category_search_enabled", "floating_support_enabled", "floating_social_enabled"]) {
+        if (payload[k] !== undefined) payload[k] = !!payload[k];
+      }
+      if (payload.bottom_nav_style !== undefined && !["classic", "modern"].includes(payload.bottom_nav_style)) {
+        return res.status(400).json({ error: "نمط الأزرار السفلية غير صحيح" });
+      }
+      // روابط التواصل الاجتماعي: نوع معروف + رابط http(s) فقط (بحد أقصى 12)
+      if (payload.social_links !== undefined) {
+        const KINDS = ["facebook", "instagram", "telegram", "x", "tiktok", "youtube", "snapchat", "website", "other"];
+        if (!Array.isArray(payload.social_links) || payload.social_links.length > 12) return res.status(400).json({ error: "روابط التواصل غير صحيحة" });
+        const cleanLinks: { kind: string; url: string; label: string }[] = [];
+        for (const it of payload.social_links) {
+          const kind = String(it?.kind || "");
+          const url = String(it?.url || "").trim();
+          if (!url) continue;
+          if (!KINDS.includes(kind) || url.length > 500 || !/^https?:\/\/[^\s]+$/i.test(url)) return res.status(400).json({ error: "رابط تواصل غير صالح (يجب أن يبدأ بـ https://)" });
+          cleanLinks.push({ kind, url, label: String(it?.label || "").trim().slice(0, 40) });
+        }
+        payload.social_links = cleanLinks;
       }
 
       if (payload.theme_mode && !["light", "dark", "system"].includes(payload.theme_mode)) {

@@ -368,3 +368,11 @@ CREATE POLICY service_role_all_ranks ON public.ranks AS PERMISSIVE FOR ALL TO pu
 DROP POLICY IF EXISTS service_role_all_rank_categories ON public.rank_categories;
 CREATE POLICY service_role_all_rank_categories ON public.rank_categories AS PERMISSIVE FOR ALL TO public USING ((( SELECT auth.role() AS role) = 'service_role'::text)) WITH CHECK ((( SELECT auth.role() AS role) = 'service_role'::text));
 REVOKE ALL ON public.mv_leaderboard_activity, public.mv_leaderboard_referral, public.mv_leaderboard_topup, public.mv_top_purchased_products FROM anon, authenticated;
+
+-- store_appearance: بحث الأقسام، أزرار التواصل الجانبية، نمط الأزرار السفلية
+ALTER TABLE public.store_appearance
+  ADD COLUMN IF NOT EXISTS category_search_enabled boolean NOT NULL DEFAULT true,
+  ADD COLUMN IF NOT EXISTS floating_support_enabled boolean NOT NULL DEFAULT true,
+  ADD COLUMN IF NOT EXISTS floating_social_enabled boolean NOT NULL DEFAULT true,
+  ADD COLUMN IF NOT EXISTS social_links jsonb NOT NULL DEFAULT '[]'::jsonb,
+  ADD COLUMN IF NOT EXISTS bottom_nav_style text NOT NULL DEFAULT 'classic';

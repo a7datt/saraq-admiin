@@ -33,6 +33,11 @@ export const DEFAULT_APPEARANCE: StoreAppearance = {
   font_size_prod: null,
   font_size_pay: null,
   element_colors: {},
+  category_search_enabled: true,
+  floating_support_enabled: true,
+  floating_social_enabled: true,
+  social_links: [],
+  bottom_nav_style: "classic",
 };
 
 const RATIO_CLASS: Record<string, string> = {

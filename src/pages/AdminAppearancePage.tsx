@@ -60,7 +60,27 @@ const DEFAULT_SETTINGS = {
   font_size_prod: null,
   font_size_pay: null,
   element_colors: {},
+  category_search_enabled: true,
+  floating_support_enabled: true,
+  floating_social_enabled: true,
+  social_links: [] as { kind: string; url: string; label: string }[],
+  bottom_nav_style: "classic",
 };
+
+const SOCIAL_KINDS: { kind: string; label: string }[] = [
+  { kind: "facebook", label: "فيسبوك" }, { kind: "instagram", label: "إنستغرام" }, { kind: "telegram", label: "تيليجرام" },
+  { kind: "x", label: "إكس (تويتر)" }, { kind: "tiktok", label: "تيك توك" }, { kind: "youtube", label: "يوتيوب" },
+  { kind: "snapchat", label: "سناب شات" }, { kind: "website", label: "موقع إلكتروني" }, { kind: "other", label: "أخرى" },
+];
+
+const ToggleRow = ({ value, onPick }: { value: boolean; onPick: (v: boolean) => void }) => (
+  <div className="grid grid-cols-2 gap-2">
+    {[{ val: true, label: "مُفعَّل" }, { val: false, label: "مُعطَّل" }].map(opt => (
+      <button key={String(opt.val)} onClick={() => onPick(opt.val)}
+        className={`p-3 rounded-lg border text-[11px] font-bold transition-colors ${value === opt.val ? "bg-blue-50 border-[var(--brand)] text-[var(--brand)]" : "bg-gray-50 border-gray-100 text-gray-500"}`}>{opt.label}</button>
+    ))}
+  </div>
+);
 
 // عناصر المتجر القابلة لتخصيص اللون (المفتاح يقابل data-clr-* في المتجر)
 const ELEMENT_COLOR_FIELDS: { key: string; label: string; hint: string }[] = [
@@ -683,6 +703,64 @@ const AdminAppearancePage = ({ adminFetch }: { adminFetch: any }) => {
               >
                 {opt.label}
               </button>
+            ))}
+          </div>
+        </div>
+      </SectionCard>
+
+      {/* ===== بحث داخل الأقسام ===== */}
+      <SectionCard icon={<Search size={16} className="text-teal-500" />} title="البحث داخل الأقسام">
+        <div className="space-y-2">
+          <p className="text-xs font-bold text-gray-600">
+            شريط بحث أعلى كل قسم يبحث في كامل محتواه (الأقسام الفرعية والفروع الفرعية والمنتجات). عند التعطيل يختفي من كل الأقسام.
+          </p>
+          <ToggleRow value={settings.category_search_enabled !== false} onPick={v => { update("category_search_enabled", v); saveSettings({ category_search_enabled: v }); }} />
+        </div>
+      </SectionCard>
+
+      {/* ===== أزرار التواصل الجانبية ===== */}
+      <SectionCard icon={<Monitor size={16} className="text-sky-500" />} title="أزرار التواصل الجانبية">
+        <div className="space-y-4">
+          <div className="space-y-2">
+            <p className="text-xs font-bold text-gray-600">زر الدعم الفني (يفتح صفحة الدعم)</p>
+            <ToggleRow value={settings.floating_support_enabled !== false} onPick={v => { update("floating_support_enabled", v); saveSettings({ floating_support_enabled: v }); }} />
+          </div>
+          <div className="space-y-2">
+            <p className="text-xs font-bold text-gray-600">زر مواقع التواصل (النقاط الثلاث: واتساب + الروابط أدناه)</p>
+            <ToggleRow value={settings.floating_social_enabled !== false} onPick={v => { update("floating_social_enabled", v); saveSettings({ floating_social_enabled: v }); }} />
+          </div>
+          <div className="space-y-2">
+            <p className="text-xs font-bold text-gray-600">روابط مواقع التواصل (واتساب يؤخذ من إعدادات الدعم)</p>
+            {(settings.social_links || []).map((l: any, i: number) => (
+              <div key={i} className="flex gap-1.5 items-center">
+                <select value={l.kind} onChange={e => update("social_links", settings.social_links.map((x: any, j: number) => j === i ? { ...x, kind: e.target.value } : x))}
+                  className="bg-gray-50 border border-gray-100 rounded-lg px-2 py-2 text-[11px] font-bold">
+                  {SOCIAL_KINDS.map(k => <option key={k.kind} value={k.kind}>{k.label}</option>)}
+                </select>
+                <input dir="ltr" value={l.url} placeholder="https://..." onChange={e => update("social_links", settings.social_links.map((x: any, j: number) => j === i ? { ...x, url: e.target.value } : x))}
+                  className="flex-1 min-w-0 bg-gray-50 border border-gray-100 rounded-lg px-2 py-2 text-[11px] outline-none" />
+                <button onClick={() => update("social_links", settings.social_links.filter((_: any, j: number) => j !== i))} className="p-2 text-red-500"><Trash2 size={15} /></button>
+              </div>
+            ))}
+            <div className="flex gap-2">
+              <button disabled={(settings.social_links || []).length >= 12} onClick={() => update("social_links", [...(settings.social_links || []), { kind: "facebook", url: "", label: "" }])}
+                className="flex-1 p-2.5 rounded-lg bg-gray-100 text-gray-700 text-[11px] font-bold flex items-center justify-center gap-1 disabled:opacity-40"><Plus size={14} /> إضافة رابط</button>
+              <button onClick={() => saveSettings()} disabled={saving} className="flex-1 p-2.5 rounded-lg bg-[var(--brand)] text-white text-[11px] font-bold disabled:opacity-40">حفظ الروابط</button>
+            </div>
+          </div>
+        </div>
+      </SectionCard>
+
+      {/* ===== نمط الأزرار السفلية ===== */}
+      <SectionCard icon={<LayoutGrid size={16} className="text-rose-500" />} title="الأزرار السفلية">
+        <div className="space-y-2">
+          <p className="text-xs font-bold text-gray-600">
+            الأسلوب الجديد: دفعاتي ← شحن الرصيد ← الرئيسية (زر دائري بارز) ← طلباتي ← حسابي، وتتلوّن الدائرة خلف الزر المضغوط. الأسلوب القديم: الرئيسية ← شحن الرصيد ← الطلبات ← حسابي.
+          </p>
+          <div className="grid grid-cols-2 gap-2">
+            {[{ val: "modern", label: "الأسلوب الجديد" }, { val: "classic", label: "الأسلوب القديم" }].map(opt => (
+              <button key={opt.val} onClick={() => { update("bottom_nav_style", opt.val); saveSettings({ bottom_nav_style: opt.val }); }}
+                className={`p-3 rounded-lg border text-[11px] font-bold transition-colors ${settings.bottom_nav_style === opt.val ? "bg-blue-50 border-[var(--brand)] text-[var(--brand)]" : "bg-gray-50 border-gray-100 text-gray-500"}`}>{opt.label}</button>
             ))}
           </div>
         </div>
