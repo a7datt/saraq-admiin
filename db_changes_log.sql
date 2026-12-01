@@ -356,3 +356,6 @@ ALTER TABLE public.discount_rules ADD CONSTRAINT discount_rules_check1
   CHECK ((owner_type IN ('rank','api_user','user') AND owner_id IS NOT NULL) OR (owner_type IN ('vip','api_global') AND owner_id IS NULL));
 -- ترحيل api_tokens.custom_discount_percent إلى قاعدة api_user "كل المنتجات" ثم تصفير العمود (كان 0 صفوف وقت الترحيل)
 -- + trigger trg_cleanup_user_discount_rules: حذف قواعد المستخدم عند حذف المستخدم
+
+-- 2026-12-02: ألوان مخصصة لعناصر المتجر (مظهر المتجر) — migration store_appearance_element_colors
+ALTER TABLE public.store_appearance ADD COLUMN IF NOT EXISTS element_colors jsonb NOT NULL DEFAULT '{}'::jsonb;

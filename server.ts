@@ -14953,6 +14953,7 @@ ${responseText}`);
         "checkout_mode", "default_home_mode", "loading_spinner_type", "item_card_style", "search_enabled",
         "marquee_enabled", "marquee_text",
         "font_scale", "font_size_cat", "font_size_sub", "font_size_subsub", "font_size_prod", "font_size_pay",
+        "element_colors",
       ];
       const payload: any = { id: 1, updated_at: new Date().toISOString() };
       for (const key of allowed) if (req.body[key] !== undefined) payload[key] = req.body[key];
@@ -14978,6 +14979,20 @@ ${responseText}`);
           return res.status(400).json({ error: "حجم خط غير صحيح" });
         }
         payload[k] = v;
+      }
+
+      // ألوان مخصصة لعناصر محددة: مفاتيح معروفة فقط + hex صالح (يُحذف أي عنصر بلا لون)
+      if (payload.element_colors !== undefined) {
+        const ALLOWED_COLOR_KEYS = ["cat-name", "sub-name", "subsub-name", "prod-name", "pay-name", "prod-price", "balance", "title"];
+        const src = payload.element_colors && typeof payload.element_colors === "object" && !Array.isArray(payload.element_colors) ? payload.element_colors : {};
+        const clean: Record<string, string> = {};
+        for (const k of ALLOWED_COLOR_KEYS) {
+          const v = src[k];
+          if (v === undefined || v === null || v === "") continue;
+          if (typeof v !== "string" || !/^#[0-9A-Fa-f]{6}$/.test(v)) return res.status(400).json({ error: "صيغة اللون غير صحيحة" });
+          clean[k] = v.toLowerCase();
+        }
+        payload.element_colors = clean;
       }
 
       if (payload.theme_mode && !["light", "dark", "system"].includes(payload.theme_mode)) {

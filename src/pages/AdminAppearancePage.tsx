@@ -59,7 +59,20 @@ const DEFAULT_SETTINGS = {
   font_size_subsub: null,
   font_size_prod: null,
   font_size_pay: null,
+  element_colors: {},
 };
+
+// عناصر المتجر القابلة لتخصيص اللون (المفتاح يقابل data-clr-* في المتجر)
+const ELEMENT_COLOR_FIELDS: { key: string; label: string; hint: string }[] = [
+  { key: "cat-name", label: "اسم القسم الرئيسي", hint: "أسماء الأقسام في الصفحة الرئيسية" },
+  { key: "sub-name", label: "اسم القسم الفرعي", hint: "أسماء الأقسام الفرعية" },
+  { key: "subsub-name", label: "اسم الفرع الفرعي", hint: "أسماء الأقسام الفرعية الثانوية" },
+  { key: "prod-name", label: "اسم المنتج", hint: "أسماء المنتجات في كل القوائم" },
+  { key: "prod-price", label: "سعر المنتج", hint: "السعر المعروض على بطاقات المنتجات والبحث" },
+  { key: "pay-name", label: "اسم طريقة الدفع", hint: "أسماء طرق الشحن في صفحة المحفظة" },
+  { key: "balance", label: "الرصيد أعلى الصفحة", hint: "رصيد المستخدم في الشريط العلوي" },
+  { key: "title", label: "عناوين الصفحات", hint: "عنوان كل صفحة (دفعاتي، طلباتي، المحفظة...)" },
+];
 
 const spinnerPreviewStyles = `
   @keyframes adminPixMorph {
@@ -778,6 +791,54 @@ const AdminAppearancePage = ({ adminFetch }: { adminFetch: any }) => {
             </div>
           </div>
         ))}
+      </SectionCard>
+
+      {/* ===== ألوان العناصر ===== */}
+      <SectionCard icon={<Palette size={16} className="text-pink-500" />} title="ألوان العناصر (تخصيص لكل عنصر)">
+        <p className="text-[10px] text-gray-400 leading-relaxed">
+          اختر لوناً خاصاً لأي عنصر ليظهر به بدل لون الموقع (مثلاً السعر بالأبيض). اضغط «افتراضي» لإرجاع العنصر للون الموقع.
+        </p>
+        {ELEMENT_COLOR_FIELDS.map((f) => {
+          const cur: string = (settings.element_colors || {})[f.key] || "";
+          const setColor = (v: string) => update("element_colors", { ...(settings.element_colors || {}), [f.key]: v });
+          return (
+            <div key={f.key} className="flex items-center gap-2 pt-2 border-t border-gray-50">
+              <div className="flex-1 min-w-0">
+                <p className="text-xs font-bold text-gray-700">{f.label}</p>
+                <p className="text-[10px] text-gray-400 truncate">{f.hint}</p>
+              </div>
+              <input
+                type="color"
+                value={/^#[0-9a-fA-F]{6}$/.test(cur) ? cur : "#000000"}
+                onChange={(e) => setColor(e.target.value)}
+                className="w-9 h-9 rounded-lg border border-gray-200 bg-white p-0.5 cursor-pointer shrink-0"
+                aria-label={f.label}
+              />
+              <span className="w-[62px] text-center text-[10px] font-mono text-gray-500 shrink-0" dir="ltr">{cur || "افتراضي"}</span>
+              <button
+                type="button"
+                disabled={!cur}
+                onClick={() => {
+                  const next = { ...(settings.element_colors || {}) };
+                  delete next[f.key];
+                  update("element_colors", next);
+                  saveSettings({ element_colors: next });
+                }}
+                className="shrink-0 px-2.5 py-1.5 bg-gray-50 border border-gray-100 rounded-lg text-[10px] font-bold text-gray-500 disabled:opacity-30"
+              >
+                افتراضي
+              </button>
+            </div>
+          );
+        })}
+        <button
+          type="button"
+          onClick={() => saveSettings()}
+          disabled={saving}
+          className="w-full py-2.5 rounded-lg bg-[var(--brand)] text-white text-xs font-bold disabled:opacity-40"
+        >
+          {saving ? "جارِ الحفظ..." : "حفظ الألوان"}
+        </button>
       </SectionCard>
 
       {/* ===== C. إعدادات الشبكة ===== */}

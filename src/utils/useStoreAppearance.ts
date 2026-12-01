@@ -32,6 +32,7 @@ export const DEFAULT_APPEARANCE: StoreAppearance = {
   font_size_subsub: null,
   font_size_prod: null,
   font_size_pay: null,
+  element_colors: {},
 };
 
 const RATIO_CLASS: Record<string, string> = {

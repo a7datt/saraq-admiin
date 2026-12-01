@@ -214,6 +214,7 @@ export interface StoreAppearance {
   font_size_subsub: number | null;
   font_size_prod: number | null;
   font_size_pay: number | null;
+  element_colors?: Record<string, string> | null;
 }
 
 export interface VoucherRedeemViewProps {
