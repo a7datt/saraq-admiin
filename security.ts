@@ -248,7 +248,7 @@ export function generateSecureOtp(): string {
 // ══════════════════════════════════════════════════════════════
 
 interface RLEntry  { count: number; resetAt: number }
-interface BanEntry { until: number; reason: string; strikes: number }
+interface BanEntry { until: number; reason: string; strikes: number; createdAt?: number; ips?: string[]; userIds?: string[] }
 
 const rlStore   = new Map<string, RLEntry>();
 const ipBanList = new Map<string, BanEntry>();
@@ -373,7 +373,7 @@ export function strikeIp(ip: string, reason: string, banOnStrikes = 50): void {
   if (current >= banOnStrikes) {
     // الحظر الأقصى 5 دقائق فقط — قرار متعمد لحماية المستخدمين العاديين
     const duration = Math.min(current * 30 * 1000, 5*60*1000);
-    ipBanList.set(ip, { until: Date.now()+duration, reason, strikes: current });
+    ipBanList.set(ip, { until: Date.now()+duration, reason, strikes: current, createdAt: Date.now() });
     console.warn(`[SEC] 🚫 IP محظور مؤقتاً: ${ip} | ${reason} | ${Math.round(duration/60000)} دقيقة`);
   }
 }
@@ -382,11 +382,81 @@ export function ipBanCheck(req: Request, res: Response, next: NextFunction) {
   const ip  = getClientIp(req);
   const ban = ipBanList.get(ip);
   if (ban && ban.until > Date.now()) {
+    noteBanHit(ban, req);
     const mins = Math.ceil((ban.until - Date.now()) / 60000);
     return res.status(429).json({ error: `طلبات كثيرة جداً. انتظر ${mins} دقيقة وأعد المحاولة.` });
   }
   (req as any).clientIp = ip;
   next();
+}
+
+
+// ══════════════════════════════════════════════════════════════
+//  [AUTO-BANS] عرض ورفع الحظر التلقائي المؤقت (فخ العسل، تجاوز الحد، أدوات المسح،
+//  بصمة الجهاز...) من لوحة التحكم وبوت الأدمن. الحظر محفوظ في ذاكرة الخادم فقط.
+// ══════════════════════════════════════════════════════════════
+
+// يربط الحظر بالـ IP وبالحساب (إن أرسل الطلب توكن مستخدم صالحاً) حتى يمكن البحث عنه بالاسم/الإيميل
+function noteBanHit(entry: { ips?: string[]; userIds?: string[] } | undefined | null, req: Request): void {
+  if (!entry) return;
+  try {
+    const ip = getClientIp(req);
+    if (ip) {
+      const list = entry.ips || [];
+      if (!list.includes(ip)) { list.push(ip); if (list.length > 10) list.shift(); }
+      entry.ips = list;
+    }
+    const auth = String(req.headers["authorization"] || "");
+    const tok = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
+    if (tok) {
+      const payload = verifyUserToken(tok);
+      const uid = payload?.role === "user" && payload?.sub ? String(payload.sub) : "";
+      if (uid) {
+        const ul = entry.userIds || [];
+        if (!ul.includes(uid)) { ul.push(uid); if (ul.length > 10) ul.shift(); }
+        entry.userIds = ul;
+      }
+    }
+  } catch { /* best-effort */ }
+}
+
+export interface AutoBanInfo {
+  type: "ip" | "device";
+  key: string;
+  until: number;
+  reason: string;
+  strikes: number;
+  permanent: boolean;
+  createdAt: number | null;
+  ips: string[];
+  userIds: string[];
+}
+
+export function listAutoBans(): AutoBanInfo[] {
+  const now = Date.now();
+  const out: AutoBanInfo[] = [];
+  for (const [k, v] of ipBanList) {
+    if (v.until <= now) continue;
+    out.push({ type: "ip", key: k, until: v.until, reason: v.reason, strikes: v.strikes, permanent: false, createdAt: v.createdAt || null, ips: [k], userIds: v.userIds || [] });
+  }
+  return out;
+}
+
+/** يرفع الحظر: الكل، أو عناوين IP محددة (مع أي بصمة جهاز مرتبطة بها)، أو بصمات أجهزة محددة. يرجع عدد ما رُفع. */
+export function liftAutoBans(sel: { all?: boolean; ips?: string[]; devices?: string[] }): number {
+  const ips = new Set((sel.ips || []).map(String));
+  const devs = new Set((sel.devices || []).map(String));
+  let n = 0;
+  for (const k of [...ipBanList.keys()]) {
+    if (sel.all || ips.has(k)) { ipBanList.delete(k); n++; }
+  }
+  // تصفير عدّادات المخالفات وحدود المعدل للعناوين المرفوع عنها الحظر حتى لا يعود فوراً
+  if (sel.all) { strikeMap.clear(); rlStore.clear(); }
+  else for (const ip of ips) {
+    strikeMap.delete(ip);
+    for (const k of [...rlStore.keys()]) if (k.startsWith(ip + ":")) rlStore.delete(k);
+  }
+  return n;
 }
 
 export function rateLimit(maxRequests: number, windowMs: number, opts?: { keyFn?: (req:Request)=>string; banAfterExceeds?: number }) {
@@ -498,7 +568,8 @@ export function honeypotMiddleware(req: Request, res: Response, next: NextFuncti
       // [FIX] وقوع فعلي في فخ عسل مصمَّم عمداً (لا مسار حقيقي يشبهه) هو مؤشر أقوى بكثير من
       // مجرد تجاوز rate-limit عادي — لا يوجد أي مستخدم شرعي يطلب /wp-admin أو /.env من هذا
       // التطبيق أبداً. لذلك الحظر هنا أطول من الحظر المؤقت العام (24 ساعة بدل 10 دقائق).
-      ipBanList.set(ip, { until: Date.now()+24*60*60*1000, reason:`honeypot:${p}`, strikes:99 });
+      ipBanList.set(ip, { until: Date.now()+24*60*60*1000, reason:`honeypot:${p}`, strikes:99, createdAt: Date.now() });
+      noteBanHit(ipBanList.get(ip), req);
       console.warn(`[SEC] 🍯 Honeypot: ${ip} → ${p}`);
       // تنبيه فوري + تسجيل (best-effort — لا يمنع حظر الـ IP ولا استجابة 404 مهما حصل)
       try {

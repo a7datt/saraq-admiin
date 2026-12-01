@@ -45,7 +45,7 @@ import {
   authenticate, adminAuth, requireSelf, setBanLookup, setAdminSessionRevokedCheck,
   authLimiter, forgotPassLimiter, orderLimiter, chatLimiter, uploadLimiter, generalLimiter, strictLimiter, otpLimiter,
   adminLoginLimiter,
-  masterSecurityMiddleware, ipBanCheck, botDetection, injectionGuard, setHoneypotAlertHook,
+  masterSecurityMiddleware, ipBanCheck, botDetection, injectionGuard, setHoneypotAlertHook, listAutoBans, liftAutoBans,
   securityHeaders, corsMiddleware,
   isValidEmail, isValidPhone, isValidPassword, isValidAdminPassword, isValidName,
   isValidId, isValidQuantity, isValidAmount,
@@ -602,6 +602,7 @@ const ADMIN_MENU_TREE: AdminMenuNode = {
         { section: "users_search", label: "🔍 بحث عن مستخدم" },
         { section: "users_list", label: "📋 كل المستخدمين" },
         { section: "identity", label: "🛡️ توثيق الهوية", perm: "manual_topup" },
+        { section: "auto_bans", label: "🔓 رفع الحظر التلقائي" },
       ],
     },
     {
@@ -2028,6 +2029,135 @@ async function identityWatcherTick() {
 if (!identityWatcherTimer) identityWatcherTimer = setInterval(identityWatcherTick, 60000);
 
 // [PHASE-BOTS] ميزات بوت الأدمن الجديدة (توثيق، خصومات، ربح بالجملة، رتب، خيارات الدفع، الشريط)
+// ============================================================
+// [AUTO-BANS] الحظر التلقائي المؤقت (فخ العسل، تجاوز حد الطلبات، أدوات المسح، بصمة الجهاز...)
+// محفوظ في ذاكرة كل خادم (المتجر + لوحة الأدمن). هذه الدوال تجمعه من الخادمين، تربطه بالحسابات
+// (عبر توكن الحساب لحظة الحظر + عناوين IP في user_sessions)، وتسمح برفعه — تُستخدم من صفحة
+// "رفع الحظر التلقائي" في اللوحة ومن بوت الأدمن معاً.
+// ============================================================
+const STORE_INTERNAL_URL = (process.env.USER_SERVER_URL || "http://127.0.0.1:3101").replace(/\/+$/, "");
+type AutoBanServer = "store" | "admin";
+export interface AutoBanView {
+  id: string; server: AutoBanServer; type: "ip" | "device"; key: string; reason: string; reason_label: string;
+  until: number; created_at: number | null; strikes: number; permanent: boolean; ips: string[];
+  users: { id: number; name: string; email: string }[];
+}
+
+function autoBanReasonLabel(reason: string): string {
+  const r = String(reason || "");
+  if (r.startsWith("honeypot:")) return `🍯 فخ عسل (${r.slice(9)})`;
+  if (r.startsWith("rate-limit")) return `⚡ تجاوز حد الطلبات (${r.replace(/^rate-limit:\s*/, "")})`;
+  if (r.startsWith("bot:")) return "🤖 أداة فحص/بوت آلي";
+  if (r === "no-ua") return "🤖 طلبات بدون متصفح";
+  if (r === "injection") return "💉 محاولة حقن (Injection)";
+  if (r.startsWith("invalid-jwt") || r === "invalid-admin-jwt" || r === "invalid-dev-token") return "🔑 جلسة/توكن غير صالح متكرر";
+  if (r.startsWith("idor")) return "🕵️ محاولة الوصول لبيانات حساب آخر";
+  if (r.startsWith("invalid-api-token")) return "🔑 توكن API غير صالح متكرر";
+  if (r === "api-token-ip-not-allowed") return "🌐 استخدام توكن API من IP غير مسموح";
+  if (r.startsWith("sub-admin")) return "👮 محاولة صلاحيات أدمن غير مسموحة";
+  if (r.startsWith("settings-write-denied")) return "⚙️ محاولة تعديل إعدادات ممنوعة";
+  return r || "غير معروف";
+}
+
+async function fetchStoreAutoBans(): Promise<{ ok: boolean; bans: any[] }> {
+  const secret = process.env.ADMIN_INTERNAL_SECRET || "";
+  if (!secret) return { ok: false, bans: [] };
+  try {
+    const r = await fetch(`${STORE_INTERNAL_URL}/api/internal/auto-bans`, { headers: { "x-internal-secret": secret }, signal: AbortSignal.timeout(6000) });
+    if (!r.ok) return { ok: false, bans: [] };
+    const j: any = await r.json();
+    return { ok: true, bans: Array.isArray(j?.bans) ? j.bans : [] };
+  } catch { return { ok: false, bans: [] }; }
+}
+
+async function collectAutoBans(q?: string): Promise<{ bans: AutoBanView[]; storeReachable: boolean }> {
+  const store = await fetchStoreAutoBans();
+  const raw: { server: AutoBanServer; b: any }[] = [
+    ...store.bans.map((b: any) => ({ server: "store" as const, b })),
+    ...listAutoBans().map((b: any) => ({ server: "admin" as const, b })),
+  ];
+  // ربط بالحسابات: من توكن الحساب لحظة الحظر + من سجل الجلسات حسب الـ IP
+  const allIps = new Set<string>(); const allUserIds = new Set<string>();
+  for (const { b } of raw) { for (const ip of b.ips || []) allIps.add(String(ip)); for (const u of b.userIds || []) allUserIds.add(String(u)); }
+  const ipUsers = new Map<string, Set<string>>();
+  if (allIps.size) {
+    const { data } = await supabase.from("user_sessions").select("user_id, ip").in("ip", [...allIps].slice(0, 500)).limit(2000);
+    for (const row of data || []) {
+      const k = String(row.ip); if (!ipUsers.has(k)) ipUsers.set(k, new Set());
+      ipUsers.get(k)!.add(String(row.user_id)); allUserIds.add(String(row.user_id));
+    }
+  }
+  const userMap = new Map<string, { id: number; name: string; email: string }>();
+  const idList = [...allUserIds].filter(x => /^\d+$/.test(x)).slice(0, 1000);
+  if (idList.length) {
+    const { data } = await supabase.from("users").select("id, name, email").in("id", idList);
+    for (const u of data || []) userMap.set(String(u.id), { id: Number(u.id), name: u.name || "", email: u.email || "" });
+  }
+  let bans: AutoBanView[] = raw.map(({ server, b }) => {
+    const ips: string[] = (b.ips || []).map(String);
+    const uids = new Set<string>((b.userIds || []).map(String));
+    for (const ip of ips) for (const u of ipUsers.get(ip) || []) uids.add(u);
+    const users = [...uids].map(id => userMap.get(id)).filter(Boolean).slice(0, 6) as AutoBanView["users"];
+    return {
+      id: `${server}:${b.type}:${b.key}`, server, type: b.type, key: String(b.key), reason: String(b.reason || ""),
+      reason_label: autoBanReasonLabel(b.reason), until: Number(b.until) || 0, created_at: b.createdAt ? Number(b.createdAt) : null,
+      strikes: Number(b.strikes) || 0, permanent: !!b.permanent, ips, users,
+    };
+  });
+  const term = String(q || "").trim().toLowerCase().slice(0, 120);
+  if (term) {
+    // حسابات تطابق البحث (رقم الحساب/الاسم/الإيميل) وعناوين IP التي استخدمتها
+    const matchedIds = new Set<string>(); const matchedIps = new Set<string>();
+    const like = `%${term.replace(/[%_,()]/g, "")}%`;
+    const orParts = [`name.ilike.${like}`, `email.ilike.${like}`];
+    if (/^\d{1,12}$/.test(term)) orParts.push(`id.eq.${term}`);
+    const { data: us } = await supabase.from("users").select("id").or(orParts.join(",")).limit(30);
+    for (const u of us || []) matchedIds.add(String(u.id));
+    if (matchedIds.size) {
+      const { data: ss } = await supabase.from("user_sessions").select("ip").in("user_id", [...matchedIds]).limit(500);
+      for (const r of ss || []) if (r.ip) matchedIps.add(String(r.ip));
+    }
+    bans = bans.filter(b =>
+      b.key.toLowerCase().includes(term) ||
+      b.ips.some(ip => ip.toLowerCase().includes(term) || matchedIps.has(ip)) ||
+      b.users.some(u => matchedIds.has(String(u.id)) || u.name.toLowerCase().includes(term) || u.email.toLowerCase().includes(term))
+    );
+  }
+  bans.sort((a, b) => (b.created_at || 0) - (a.created_at || 0) || b.until - a.until);
+  return { bans, storeReachable: store.ok };
+}
+
+/** يرفع الحظر عن الكل أو عن عناصر محددة (server:type:key) في الخادمين. */
+async function liftAutoBansEverywhere(sel: { all?: boolean; ids?: string[] }): Promise<{ lifted: number; storeOk: boolean }> {
+  const want = { store: { ips: [] as string[], devices: [] as string[] }, admin: { ips: [] as string[], devices: [] as string[] } };
+  for (const id of (sel.ids || []).slice(0, 500)) {
+    const m = /^(store|admin):(ip|device):(.{1,200})$/.exec(String(id));
+    if (!m) continue;
+    const bucket = want[m[1] as AutoBanServer];
+    (m[2] === "ip" ? bucket.ips : bucket.devices).push(m[3]);
+  }
+  let lifted = 0;
+  if (sel.all || want.admin.ips.length || want.admin.devices.length) {
+    lifted += liftAutoBans({ all: !!sel.all, ips: want.admin.ips, devices: want.admin.devices });
+  }
+  let storeOk = true;
+  if (sel.all || want.store.ips.length || want.store.devices.length) {
+    storeOk = false;
+    const secret = process.env.ADMIN_INTERNAL_SECRET || "";
+    if (secret) {
+      try {
+        const r = await fetch(`${STORE_INTERNAL_URL}/api/internal/auto-bans/lift`, {
+          method: "POST", headers: { "Content-Type": "application/json", "x-internal-secret": secret },
+          body: JSON.stringify({ all: !!sel.all, ips: want.store.ips, devices: want.store.devices }),
+          signal: AbortSignal.timeout(6000),
+        });
+        if (r.ok) { const j: any = await r.json(); lifted += Number(j?.lifted) || 0; storeOk = true; }
+      } catch { /* storeOk=false */ }
+    }
+  }
+  return { lifted, storeOk };
+}
+
 const adminExtras = createAdminExtras({
   supabase, storeCore,
   getBot: () => adminBot,
@@ -2037,6 +2167,7 @@ const adminExtras = createAdminExtras({
   notifyIdentityResult,
   uploadImage: (buf: ArrayBuffer) => uploadBufferToImgbb(buf),
   adminLabel: (id) => `bot:${getAdminEntry(id)?.label || id}`,
+  autoBans: { collect: collectAutoBans, lift: liftAutoBansEverywhere },
 });
 
 // ربط حساب بمحادثة تيليجرام: يفكّ ارتباط أي حساب آخر بنفس المحادثة (وإلا تفشل كل استعلامات .single() لاحقاً)
@@ -10756,6 +10887,25 @@ ${userContext}
     }
   });
 
+  // [AUTO-BANS] صفحة رفع الحظر التلقائي المؤقت (فخ العسل، تجاوز الحد، بصمة الجهاز...)
+  app.use("/api/admin/auto-bans", adminAuth, permGuard("users"));
+  app.get("/api/admin/auto-bans", adminAuth, async (req, res) => {
+    try {
+      const { bans, storeReachable } = await collectAutoBans(typeof req.query.q === "string" ? req.query.q : "");
+      res.json({ bans, storeReachable, now: Date.now() });
+    } catch (e: any) { safeError(res, e, undefined, req); }
+  });
+  app.post("/api/admin/auto-bans/lift", adminAuth, async (req, res) => {
+    try {
+      const all = req.body?.all === true;
+      const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(String) : [];
+      if (!all && !ids.length) return res.status(400).json({ error: "حدد عنصراً واحداً على الأقل" });
+      const r = await liftAutoBansEverywhere({ all, ids });
+      logAdminActivity({ action_type: "auto_bans_lifted", target_model: "security", target_id: all ? "all" : ids.slice(0, 5).join(","), details: all ? `رفع كل الحظر التلقائي (${r.lifted})` : `رفع حظر تلقائي عن ${r.lifted} عنصر`, req }).catch(() => {});
+      res.json({ success: true, ...r });
+    } catch (e: any) { safeError(res, e, undefined, req); }
+  });
+
   app.post("/api/admin/users/:id/block", adminAuth, async (req, res) => {
     try {
       if (!isValidId(req.params.id)) return res.status(400).json({ error: "معرف غير صحيح" });
@@ -16579,6 +16729,9 @@ async function startBots(isHotRestart: boolean = false) {
               await renderAdminMenu(adminBot!, chatId, newPath, query.message?.message_id);
             } else if (section === "__home__") {
               await renderAdminMenu(adminBot!, chatId, ["root"], query.message?.message_id);
+            } else if (section === "auto_bans" && action === "open") {
+              adminNavStack.set(chatId, ["root", "users", section]);
+              await adminExtras.openSection(section, chatId, query.message?.message_id);
             } else if ((section === "identity" || section === "pricing_discounts" || section === "pricing_bulk" || section === "pricing_ranks") && action === "open") {
               const needPerm = section === "identity" ? "manual_topup" : section === "pricing_ranks" ? "manage_rewards" : "manage_products";
               if (!adminHasPermission(chatId, needPerm)) {

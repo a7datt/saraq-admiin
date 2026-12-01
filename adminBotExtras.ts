@@ -27,6 +27,11 @@ export interface AdminExtrasDeps {
   notifyIdentityResult: (userId: number | string, approved: boolean, reason?: string) => Promise<void>;
   uploadImage: (buf: ArrayBuffer) => Promise<string>;
   adminLabel: (chatId: number | string) => string;
+  /** [AUTO-BANS] جمع/رفع الحظر التلقائي المؤقت من الخادمين (نفس منطق صفحة اللوحة) */
+  autoBans?: {
+    collect: (q?: string) => Promise<{ bans: any[]; storeReachable: boolean }>;
+    lift: (sel: { all?: boolean; ids?: string[] }) => Promise<{ lifted: number; storeOk: boolean }>;
+  };
 }
 
 type PickerMode = "dsc" | "bpf";
@@ -357,6 +362,43 @@ export function createAdminExtras(d: AdminExtrasDeps) {
     ], messageId);
   }
 
+
+  // ═════════════ 🔓 رفع الحظر التلقائي (فخ العسل/تجاوز الحد/بصمة الجهاز) ═════════════
+  const banCache = new Map<number, { q: string; ids: string[] }>();
+  const left = (until: number) => {
+    const ms = Math.max(0, until - Date.now());
+    const h = Math.floor(ms / 3600000), m = Math.ceil((ms % 3600000) / 60000);
+    return h > 0 ? `${h}س ${m}د` : `${m}د`;
+  };
+  const esc = (t: any) => String(t ?? "");
+  async function bansList(chatId: number, q: string, page: number, messageId?: number) {
+    if (!d.autoBans) return send(chatId, "❌ الميزة غير متاحة.", [home], messageId);
+    const { bans, storeReachable } = await d.autoBans.collect(q);
+    banCache.set(chatId, { q, ids: bans.map((x: any) => x.id) });
+    const { items, page: p, total } = paged(bans, page);
+    let text = `🔓 الحظر التلقائي المؤقت${q ? `\n🔍 البحث: ${q}` : ""}\n\nعدد المحظورين حالياً: ${bans.length}`;
+    if (!storeReachable) text += "\n⚠️ تعذّر الاتصال بخادم المتجر — المعروض من خادم اللوحة فقط.";
+    if (!bans.length) text += q ? "\n\nلا يوجد حظر تلقائي مطابق لهذا البحث." : "\n\n✅ لا يوجد أي حظر تلقائي حالياً.";
+    const kb: any[][] = [];
+    items.forEach((x: any, i: number) => {
+      const idx = p * PER_PAGE + i;
+      const who = x.users?.length ? x.users.map((u: any) => `${esc(u.name)} (#${u.id}${u.email ? ` - ${esc(u.email)}` : ""})`).join("، ") : "غير مرتبط بحساب معروف";
+      text += `\n\n${idx + 1}) ${x.type === "ip" ? `🌐 IP: ${x.key}` : `🖥️ جهاز: ${x.key.slice(0, 12)}…${x.ips?.length ? ` (IP: ${x.ips.slice(-2).join("، ")})` : ""}`}`
+        + `\n   السبب: ${x.reason_label}`
+        + `\n   ⏳ متبقي: ${x.permanent ? "دائم" : left(x.until)} | ${x.server === "store" ? "المتجر" : "اللوحة"}`
+        + `\n   👤 ${who}`;
+      kb.push([{ text: `🔓 رفع الحظر رقم ${idx + 1}`, callback_data: cb("ban", "one", idx) }]);
+    });
+    if (text.length > 3900) text = text.slice(0, 3890) + "…";
+    const pr = pagerRow(cb("ban", "pg"), p, total); if (pr.length) kb.push(pr);
+    if (q && bans.length) kb.push([{ text: `🔓 رفع الحظر عن كل النتائج (${bans.length})`, callback_data: cb("ban", "res") }]);
+    kb.push([{ text: "🔍 بحث (اسم/إيميل/IP)", callback_data: cb("ban", "q") }, { text: "🔄 تحديث", callback_data: cb("ban", "pg", 0) }]);
+    if (bans.length && !q) kb.push([{ text: "🔓 رفع الحظر عن الجميع", callback_data: cb("ban", "all") }]);
+    if (q) kb.push([{ text: "📋 عرض الكل", callback_data: cb("ban", "clr") }]);
+    kb.push(back("menu:users:open:-:0"));
+    await send(chatId, text, kb, messageId);
+  }
+
   // ═════════════ نقاط الدخول ═════════════
   async function openSection(section: string, chatId: number, messageId?: number) {
     if (section === "identity") return identityHome(chatId, messageId);
@@ -365,6 +407,7 @@ export function createAdminExtras(d: AdminExtrasDeps) {
     if (section === "pricing_ranks") return ranksHome(chatId, messageId);
     if (section === "marquee") return marqueeHome(chatId, messageId);
     if (section === "pm_flags") return pmList(chatId, 0, messageId);
+    if (section === "auto_bans") return bansList(chatId, "", 0, messageId);
   }
 
   const PERMS: Record<string, string> = { idn: "manual_topup", dsc: "manage_products", bpf: "manage_products", pk: "manage_products", rnk: "manage_rewards", pmf: "manage_categories", mqe: "settings_store" };
@@ -516,6 +559,44 @@ export function createAdminExtras(d: AdminExtrasDeps) {
         return true;
       }
       // ───── الشريط المتحرك
+      // ───── رفع الحظر التلقائي
+      if (mod === "ban") {
+        if (!d.autoBans) { await ack("غير متاح"); return true; }
+        const st = banCache.get(chatId) || { q: "", ids: [] };
+        if (act === "pg") { await ack(); await bansList(chatId, st.q, parseInt(a || "0", 10) || 0, mid); }
+        else if (act === "clr") { await ack(); await bansList(chatId, "", 0, mid); }
+        else if (act === "q") {
+          await ack();
+          d.states.set(chatId, { step: "x_ban_q", data: {} });
+          await send(chatId, "🔍 أرسل اسم المستخدم أو بريده الإلكتروني أو رقم حسابه أو عنوان الـ IP:", [back(cb("ban", "pg", 0))]);
+        }
+        else if (act === "one") {
+          const id = st.ids[Number(a)];
+          if (!id) { await ack("القائمة قديمة — حدّثها"); await bansList(chatId, st.q, 0, mid); return true; }
+          const r = await d.autoBans.lift({ ids: [id] });
+          await ack(r.lifted ? "✅ تم رفع الحظر" : (r.storeOk ? "الحظر منتهٍ أصلاً" : "⚠️ تعذّر الوصول لخادم المتجر"));
+          await bansList(chatId, st.q, 0, mid);
+        }
+        else if (act === "res") {
+          if (!st.ids.length) { await ack("لا يوجد"); return true; }
+          const r = await d.autoBans.lift({ ids: st.ids });
+          await ack(`✅ تم رفع ${r.lifted} حظر`);
+          await bansList(chatId, st.q, 0, mid);
+        }
+        else if (act === "all") {
+          await ack();
+          await send(chatId, "⚠️ هل تريد رفع كل الحظر التلقائي عن الجميع (المتجر واللوحة)؟", [
+            [{ text: "✅ نعم، ارفع الحظر عن الجميع", callback_data: cb("ban", "allok") }],
+            back(cb("ban", "pg", 0)),
+          ], mid);
+        }
+        else if (act === "allok") {
+          const r = await d.autoBans.lift({ all: true });
+          await ack(r.storeOk ? `✅ تم رفع ${r.lifted} حظر` : "⚠️ رُفع من اللوحة فقط — تعذّر الوصول لخادم المتجر");
+          await bansList(chatId, "", 0, mid);
+        }
+        return true;
+      }
       if (mod === "mqe") {
         await ack();
         if (act === "open") await marqueeHome(chatId, mid);
@@ -543,6 +624,11 @@ export function createAdminExtras(d: AdminExtrasDeps) {
     const b = bot(); if (!b) return true;
     const done = () => d.states.delete(chatId);
     try {
+      if (state.step === "x_ban_q") {
+        done();
+        await bansList(chatId, text.slice(0, 120), 0);
+        return true;
+      }
       if (state.step === "x_idn_reason") {
         if (!d.hasPerm(chatId, "manual_topup")) return done(), true;
         try {
