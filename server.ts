@@ -2250,7 +2250,7 @@ interface GatewayConfig {
   api_secret?: string; // decrypted, in-memory only (Binance only)
   is_active: boolean;
   max_age_minutes: number; // 0 = بلا حد زمني (يقبل أي عملية قديمة) — يُستخدم أيضاً كـ"مدة صلاحية الفاتورة بالدقائق" عندما verification_mode = 'invoices'
-  verification_mode: "transactions" | "invoices" | "webhook"; // متاح لكل البوابات عدا Binance
+  verification_mode: "transactions" | "invoices" | "webhook"; // جميع البوابات تدعم invoices عبر sybclint (Binance عبر payId)
 }
 
 // جزء المسار الذي يحدد نوع المحفظة في /v1/wallets/{type}/... لدى sybclint (apis-shamcash.com) —
@@ -8588,8 +8588,8 @@ async function startServer() {
         has_api_key: !!g.api_key_enc,
         has_api_secret: !!g.api_secret_enc,
         max_age_minutes: Number(g.max_age_minutes) || 0,
-        verification_mode: g.gateway_code !== "binance" ? ((g.verification_mode === "invoices" || g.verification_mode === "webhook") ? g.verification_mode : "transactions") : undefined,
-        webhook_url: g.gateway_code !== "binance" ? webhookUrl : undefined,
+        verification_mode: ((g.verification_mode === "invoices" || g.verification_mode === "webhook") ? g.verification_mode : "transactions"),
+        webhook_url: webhookUrl,
       }));
       res.json(sanitized);
     } catch (e: any) { safeError(res, e, undefined, req); }
@@ -8605,7 +8605,7 @@ async function startServer() {
       if (api_url !== undefined) payload.api_url = String(api_url).trim().replace(/[/]+$/, "");
       if (is_active !== undefined) payload.is_active = !!is_active;
       if (verification_mode !== undefined) {
-        if (code === "binance") return res.status(400).json({ error: "نظام التحقق (verification_mode) غير متاح لـ Binance Pay" });
+        if (code === "binance" && verification_mode === "webhook") return res.status(400).json({ error: "وضع Webhook غير متاح لـ Binance حالياً" });
         if (!["transactions", "invoices", "webhook"].includes(String(verification_mode))) {
           return res.status(400).json({ error: "قيمة نظام التحقق غير صحيحة" });
         }

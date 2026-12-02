@@ -14,7 +14,7 @@ interface GatewayRow {
   has_api_key: boolean;
   has_api_secret?: boolean;
   max_age_minutes?: number;
-  // غير متاح لـ Binance فقط: "transactions" = جلب المعاملات (القديم)، "invoices" = نظام الفواتير،
+  // متاح لجميع البوابات: "transactions" = جلب المعاملات، "invoices" = نظام الفواتير،
   // "webhook" = الشحن التلقائي (رمز مميز + استقبال تلقائي عبر Webhook)
   verification_mode?: "transactions" | "invoices" | "webhook";
   webhook_url?: string | null;
@@ -143,8 +143,10 @@ const GatewaySettingsForm = ({
   );
   const isBinance = gateway.gateway_code === "binance";
   const isShamCash = gateway.gateway_code === "shamcash";
-  // كل البوابات عدا Binance تدعم نظام الفواتير (شام كاش/سيرياتيل كاش/العملات الرقمية TRC20+BEP20)
-  const supportsInvoiceMode = !isBinance;
+  // جميع البوابات تدعم نظام الفواتير — حتى Binance (عبر payId الخاص بالمستلم في sybclint).
+  // الوضع "transactions" لبوابة Binance يستخدم Binance Pay مباشرة (API الخاص بها)،
+  // بينما "invoices" يستخدم sybclint (api-shamcash.com) ويتطلب إعادة ضبط رابط ومفتاح API.
+  const supportsInvoiceMode = true;
   const [verificationMode, setVerificationMode] = useState<"transactions" | "invoices" | "webhook">(gateway.verification_mode || "transactions");
   const isInvoiceMode = supportsInvoiceMode && verificationMode === "invoices";
   const isWebhookMode = supportsInvoiceMode && verificationMode === "webhook";
