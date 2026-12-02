@@ -220,6 +220,8 @@ export interface StoreAppearance {
   floating_social_enabled?: boolean;
   social_links?: { kind: string; url: string; label?: string }[];
   bottom_nav_style?: "classic" | "modern";
+  header_style?: "classic" | "modern";
+  store_name?: string;
 }
 
 export interface VoucherRedeemViewProps {

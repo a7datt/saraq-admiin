@@ -376,3 +376,8 @@ ALTER TABLE public.store_appearance
   ADD COLUMN IF NOT EXISTS floating_social_enabled boolean NOT NULL DEFAULT true,
   ADD COLUMN IF NOT EXISTS social_links jsonb NOT NULL DEFAULT '[]'::jsonb,
   ADD COLUMN IF NOT EXISTS bottom_nav_style text NOT NULL DEFAULT 'classic';
+
+-- store_appearance: نمط الهيدر واسم المتجر
+ALTER TABLE public.store_appearance
+  ADD COLUMN IF NOT EXISTS header_style text NOT NULL DEFAULT 'classic',
+  ADD COLUMN IF NOT EXISTS store_name text NOT NULL DEFAULT '';

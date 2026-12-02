@@ -38,6 +38,8 @@ export const DEFAULT_APPEARANCE: StoreAppearance = {
   floating_social_enabled: true,
   social_links: [],
   bottom_nav_style: "classic",
+  header_style: "classic",
+  store_name: "",
 };
 
 const RATIO_CLASS: Record<string, string> = {

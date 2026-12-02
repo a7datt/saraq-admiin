@@ -65,6 +65,8 @@ const DEFAULT_SETTINGS = {
   floating_social_enabled: true,
   social_links: [] as { kind: string; url: string; label: string }[],
   bottom_nav_style: "classic",
+  header_style: "classic",
+  store_name: "",
 };
 
 const SOCIAL_KINDS: { kind: string; label: string }[] = [
@@ -747,6 +749,26 @@ const AdminAppearancePage = ({ adminFetch }: { adminFetch: any }) => {
                 className="flex-1 p-2.5 rounded-lg bg-gray-100 text-gray-700 text-[11px] font-bold flex items-center justify-center gap-1 disabled:opacity-40"><Plus size={14} /> إضافة رابط</button>
               <button onClick={() => saveSettings()} disabled={saving} className="flex-1 p-2.5 rounded-lg bg-[var(--brand)] text-white text-[11px] font-bold disabled:opacity-40">حفظ الروابط</button>
             </div>
+          </div>
+        </div>
+      </SectionCard>
+
+      {/* ===== نمط الهيدر ===== */}
+      <SectionCard icon={<LayoutGrid size={16} className="text-indigo-500" />} title="الهيدر (الشريط العلوي)">
+        <div className="space-y-3">
+          <p className="text-xs font-bold text-gray-600">
+            الأسلوب الجديد: شريط بلون المتجر، الشعار أقصى اليسار ثم اسم المتجر ثم الإشعارات ثم الرتبة ثم زر (+) والعملة والرصيد ثم القائمة الجانبية. الأسلوب القديم كما هو حالياً.
+          </p>
+          <div className="grid grid-cols-2 gap-2">
+            {[{ val: "modern", label: "الأسلوب الجديد" }, { val: "classic", label: "الأسلوب القديم" }].map(opt => (
+              <button key={opt.val} onClick={() => { update("header_style", opt.val); saveSettings({ header_style: opt.val }); }}
+                className={`p-3 rounded-lg border text-[11px] font-bold transition-colors ${settings.header_style === opt.val ? "bg-blue-50 border-[var(--brand)] text-[var(--brand)]" : "bg-gray-50 border-gray-100 text-gray-500"}`}>{opt.label}</button>
+            ))}
+          </div>
+          <div className="flex gap-2">
+            <input value={settings.store_name || ""} maxLength={40} onChange={e => update("store_name", e.target.value)} placeholder="اسم المتجر (يظهر في الهيدر الجديد)"
+              className="flex-1 min-w-0 bg-gray-50 border border-gray-100 rounded-lg px-3 py-2.5 text-xs outline-none" />
+            <button onClick={() => saveSettings()} disabled={saving} className="px-4 rounded-lg bg-[var(--brand)] text-white text-[11px] font-bold disabled:opacity-40">حفظ</button>
           </div>
         </div>
       </SectionCard>
