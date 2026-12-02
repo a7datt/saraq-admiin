@@ -3462,6 +3462,60 @@ async function megaApiGet(base_url: string, api_token: string, path: string): Pr
  * تحتاج شاشة "منتجات المزود" ولا منطق المزامنة (handleSync/handleSyncCategory) أي تعديل.
  * ap.paramKeys تحمل أسماء الحقول الحقيقية لدى المزوّد (مطلوبة عند إنشاء الطلب لاحقاً).
  */
+// ============ Canboso Buyer API ============
+async function canbosoFetch(base_url: string, buyer_key: string, path: string, init?: RequestInit): Promise<any> {
+  const url = `${base_url.replace(/\/$/, "")}${path}`;
+  const res = await fetch(url, {
+    ...init,
+    headers: {
+      "Authorization": `Bearer ${buyer_key}`,
+      "Accept": "application/json",
+      "Content-Type": "application/json",
+      ...(init?.headers || {}),
+    },
+  });
+  const text = await res.text();
+  try { return { httpStatus: res.status, ...JSON.parse(text) }; } catch { return { httpStatus: res.status, success: false, message: text }; }
+}
+
+async function canbosoGetProducts(base_url: string, buyer_key: string): Promise<any[]> {
+  const res = await canbosoFetch(base_url, buyer_key, "/api/v2/telegram-buyer/products");
+  const list = Array.isArray(res?.products) ? res.products : [];
+  return list.map((p: any) => {
+    const req = p?.purchaseRequirements || {};
+    const params: string[] = [];
+    if (req?.requiresEmail) params.push("Email");
+    if (Array.isArray(req?.accountFields)) req.accountFields.forEach((f: any) => params.push(String(f?.label || f?.name || "حساب")));
+    const qty = p?.availability || {};
+    return {
+      id: p.productId,
+      name: p.name,
+      price: p?.price?.amount ?? p?.price,
+      category_name: p?.productType || "",
+      available: p?.availability?.inStock !== false,
+      qty_values: { min: qty?.minQuantity ?? 1, max: qty?.maxQuantity ?? null },
+      params,
+      paramKeys: params.slice(),
+      image: p.image || p.imageUrl || "",
+      description: p.description || "",
+    };
+  });
+}
+
+async function canbosoGetProfile(base_url: string, buyer_key: string): Promise<any> {
+  const res = await canbosoFetch(base_url, buyer_key, "/api/v2/telegram-buyer/balance");
+  if (!res?.success) return { error: res?.message || "فشل جلب بيانات الحساب" };
+  return { email: `Canboso (${res.currency || ""})`, balance: Number(res.balance) || 0 };
+}
+
+async function canbosoCheckOrder(base_url: string, buyer_key: string, orderCode: string): Promise<any> {
+  const res = await canbosoFetch(base_url, buyer_key, "/api/v2/telegram-buyer/orders");
+  if (!res?.success || !Array.isArray(res?.orders)) return { status: "ERROR", data: [] };
+  const o = res.orders.find((x: any) => String(x.orderCode) === String(orderCode));
+  if (!o) return { status: "OK", data: [] };
+  return { status: "OK", data: [{ order_id: o.orderCode, status: o.status, price: o.payment?.amount, created_at: o.createdAt, replay_api: [] }] };
+}
+
 async function megaApiGetProducts(base_url: string, api_token: string): Promise<any[]> {
   const res = await megaApiGet(base_url, api_token, "/products");
   const list = res?.data?.products;
@@ -6897,7 +6951,30 @@ async function startServer() {
         const providerExtraParams = buildProviderExtraParams(product, extraData);
         console.log(`[PROVIDER:${provider.name}] Creating order: ext_id=${product.external_id}, qty=${qty}, playerId="${playerId}", type=${provider.provider_type}, extraParams=${JSON.stringify(providerExtraParams)}, uuid=${ahminixOrderUuid}`);
 
-        if (provider.provider_type === "megaapi") {
+        if (provider.provider_type === "canboso") {
+          const extraFields: Record<string, any> = {};
+          if (extraData?.customer_email || extraData?.email) extraFields.customer_email = extraData.customer_email || extraData.email;
+          if (playerId && playerId.trim()) extraFields.customer_accounts = [playerId.trim()];
+          else if (Array.isArray(extraData?.customer_accounts)) extraFields.customer_accounts = extraData.customer_accounts;
+          if (extraData?.slot_months) extraFields.slot_months = Number(extraData.slot_months);
+          const cbRes = await canbosoCreateOrder(provider.base_url, provider.api_token, String(product.external_id).trim(), qty, extraFields);
+          const isCbSuccess = cbRes?.success === true && cbRes?.order?.orderCode;
+          if (!isCbSuccess) {
+            const errMsg = cbRes?.message || "فشل الطلب لدى المورد";
+            console.error(`[PROVIDER:${provider.name}] (canboso) Order failed:`, JSON.stringify(cbRes));
+            if (isCustomerInputProviderError(0, errMsg)) {
+              await refundReservedBalance();
+              return { ok: false, statusCode: 400, error: `فشل الطلب: ${errMsg}`, details: cbRes };
+            }
+            providerOrderFailed = true;
+            providerFailReason = errMsg;
+          }
+          if (!providerOrderFailed) {
+            ahminixOrderId = String(cbRes.order.orderCode);
+            ahminixOrderStatus = cbRes.order.status || "processing";
+            ahminixReplayApi = Array.isArray(cbRes?.delivery?.codes) ? cbRes.delivery.codes : [];
+          }
+        } else if (provider.provider_type === "megaapi") {
           const megaFields = buildMegaApiOrderFields(product, { ...extraData, playerId });
           const megaRes = await megaApiCreateOrder(
             provider.base_url,
@@ -7661,7 +7738,7 @@ async function startServer() {
           api_token_enc: encrypted,
           notes: notes || null,
           order_method: order_method ? String(order_method).trim().toUpperCase() : "POST",
-          provider_type: provider_type === "megaapi" ? "megaapi" : "standard",
+          provider_type: provider_type === "megaapi" ? "megaapi" : provider_type === "canboso" ? "canboso" : "standard",
           is_active: true
         })
         .select("id, name, base_url, is_active, created_at, notes, provider_type")
@@ -7688,7 +7765,7 @@ async function startServer() {
           } else if (k === "order_method") {
             payload[k] = ["GET", "POST"].includes(String(req.body[k]).trim().toUpperCase()) ? String(req.body[k]).trim().toUpperCase() : "POST";
           } else if (k === "provider_type") {
-            payload[k] = req.body[k] === "megaapi" ? "megaapi" : "standard";
+            payload[k] = req.body[k] === "megaapi" ? "megaapi" : req.body[k] === "canboso" ? "canboso" : "standard";
           } else {
             payload[k] = req.body[k];
           }
@@ -7722,7 +7799,9 @@ async function startServer() {
     try {
       const provider = await getProvider(Number(req.params.id));
       if (!provider) return res.status(404).json({ error: "المزود غير موجود أو غير نشط" });
-      const data = provider.provider_type === "megaapi"
+      const data = provider.provider_type === "canboso"
+        ? await canbosoGetProfile(provider.base_url, provider.api_token)
+        : provider.provider_type === "megaapi"
         ? await megaApiGetProfile(provider.base_url, provider.api_token)
         : await providerGetProfile(provider.base_url, provider.api_token);
       res.json({ provider: provider.name, ...data });
@@ -7734,7 +7813,9 @@ async function startServer() {
     try {
       const provider = await getProvider(Number(req.params.id));
       if (!provider) return res.status(404).json({ error: "المزود غير موجود أو غير نشط" });
-      const products = provider.provider_type === "megaapi"
+      const products = provider.provider_type === "canboso"
+        ? await canbosoGetProducts(provider.base_url, provider.api_token)
+        : provider.provider_type === "megaapi"
         ? await megaApiGetProducts(provider.base_url, provider.api_token)
         : await providerGetProducts(provider.base_url, provider.api_token);
       // [FIX] بعض المزوّدين يرسلون params كعناصر كائن (object) بدل نص خام. الواجهة تعرض هذه
@@ -7773,7 +7854,9 @@ async function startServer() {
       }> = {};
       for (const o of productOverrides) { if (o.id) overridesMap[o.id] = o; }
 
-      const allProducts = provider.provider_type === "megaapi"
+      const allProducts = provider.provider_type === "canboso"
+        ? await canbosoGetProducts(provider.base_url, provider.api_token)
+        : provider.provider_type === "megaapi"
         ? await megaApiGetProducts(provider.base_url, provider.api_token)
         : await providerGetProducts(provider.base_url, provider.api_token);
       if (!allProducts.length) return res.status(400).json({ error: "لم يتم جلب أي منتجات من المزود" });
@@ -8043,7 +8126,9 @@ async function startServer() {
       const provider = await getProvider(Number(req.params.id));
       if (!provider) return res.status(404).json({ error: "المزود غير موجود" });
       const { uuid } = req.query;
-      const data = provider.provider_type === "megaapi"
+      const data = provider.provider_type === "canboso"
+        ? await canbosoCheckOrder(provider.base_url, provider.api_token, req.params.orderId)
+        : provider.provider_type === "megaapi"
         ? (uuid === "1"
             ? await megaApiCheckOrderByUuid(provider.base_url, provider.api_token, req.params.orderId)
             : await megaApiCheckOrder(provider.base_url, provider.api_token, req.params.orderId))
@@ -8073,7 +8158,9 @@ async function startServer() {
       if (!first) return res.status(404).json({ error: "لا يوجد مزود نشط" });
       const provider = await getProvider(first.id);
       if (!provider) return res.status(404).json({ error: "فشل جلب المزود" });
-      const products = provider.provider_type === "megaapi"
+      const products = provider.provider_type === "canboso"
+        ? await canbosoGetProducts(provider.base_url, provider.api_token)
+        : provider.provider_type === "megaapi"
         ? await megaApiGetProducts(provider.base_url, provider.api_token)
         : await providerGetProducts(provider.base_url, provider.api_token);
       res.json({ status: "OK", count: products.length, products });
@@ -8101,7 +8188,9 @@ async function startServer() {
       const overridesMap: Record<number, any> = {};
       for (const o of productOverrides) { if (o.id) overridesMap[o.id] = o; }
 
-      const allProducts = provider.provider_type === "megaapi"
+      const allProducts = provider.provider_type === "canboso"
+        ? await canbosoGetProducts(provider.base_url, provider.api_token)
+        : provider.provider_type === "megaapi"
         ? await megaApiGetProducts(provider.base_url, provider.api_token)
         : await providerGetProducts(provider.base_url, provider.api_token);
       if (!allProducts.length) return res.status(400).json({ error: "لم يتم جلب أي منتجات" });
@@ -8440,6 +8529,9 @@ async function startServer() {
           if (!loopProvider) { results.push({ orderId: order.id, error: "لا يوجد مزود" }); continue; }
 
           const doCheck = async () => {
+            if (loopProvider.provider_type === "canboso") {
+              return await canbosoCheckOrder(loopProvider.base_url, loopProvider.api_token, ahminixId);
+            }
             if (loopProvider.provider_type === "megaapi") {
               if (ahminixUuid) return await megaApiCheckOrderByUuid(loopProvider.base_url, loopProvider.api_token, ahminixUuid);
               return await megaApiCheckOrder(loopProvider.base_url, loopProvider.api_token, ahminixId);
@@ -12363,7 +12455,17 @@ ${responseText}`);
           const orderUuid = generateUUIDv4();
 
           let apiRes: any;
-          if (approveProvider.provider_type === "megaapi") {
+          if (approveProvider.provider_type === "canboso") {
+            const extraFields: Record<string, any> = {};
+            const parsedAll = { ...itemExtraParsed, ...metaParsed };
+            if (parsedAll?.customer_email || parsedAll?.email) extraFields.customer_email = parsedAll.customer_email || parsedAll.email;
+            if (playerId && playerId.trim()) extraFields.customer_accounts = [playerId.trim()];
+            if (parsedAll?.slot_months) extraFields.slot_months = Number(parsedAll.slot_months);
+            const cbRes = await canbosoCreateOrder(approveProvider.base_url, approveProvider.api_token, String(product.external_id).trim(), qty, extraFields);
+            apiRes = (cbRes?.success === true && cbRes?.order?.orderCode)
+              ? { status: "OK", data: { order_id: cbRes.order.orderCode, status: cbRes.order.status, replay_api: Array.isArray(cbRes?.delivery?.codes) ? cbRes.delivery.codes : [] } }
+              : { status: "FAIL", message: cbRes?.message || "لا يوجد رد من المزود" };
+          } else if (approveProvider.provider_type === "megaapi") {
             const megaFields = buildMegaApiOrderFields(product, { ...itemExtraParsed, ...metaParsed, playerId });
             console.log(`[ADMIN APPROVE][${approveProvider.name}] (megaapi) Sending: ext_id=${product.external_id} | qty=${qty} | fields=${JSON.stringify(megaFields)} | uuid=${orderUuid}`);
             const megaRes = await megaApiCreateOrder(approveProvider.base_url, approveProvider.api_token, String(product.external_id).trim(), qty, megaFields, orderUuid);
@@ -16125,6 +16227,10 @@ ${responseText}`);
 
           // دالة الجلب مع fallback
           const doCheck = async () => {
+            if (autoProvider.provider_type === "canboso") {
+              if (ahminixId) return await canbosoCheckOrder(autoProvider.base_url, autoProvider.api_token, ahminixId);
+              return null;
+            }
             if (autoProvider.provider_type === "megaapi") {
               // [MEGAAPI] المسار الوحيد الذي يُرجع أكواد التفعيل (codes) هو الفحص بالـ UUID
               if (ahminixUuid) return await megaApiCheckOrderByUuid(autoProvider.base_url, autoProvider.api_token, ahminixUuid);
@@ -16331,7 +16437,9 @@ ${responseText}`);
 
     let apiProducts: any[] = [];
     try {
-      apiProducts = provider.provider_type === "megaapi"
+      apiProducts = provider.provider_type === "canboso"
+        ? await canbosoGetProducts(provider.base_url, provider.api_token)
+        : provider.provider_type === "megaapi"
         ? await megaApiGetProducts(provider.base_url, provider.api_token)
         : await providerGetProducts(provider.base_url, provider.api_token);
     } catch (e: any) {

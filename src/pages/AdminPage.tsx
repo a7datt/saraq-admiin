@@ -809,6 +809,7 @@ const AdminAhminixTab = ({ categories, subcategories, subSubCategories, fetchCat
                     options={[
                       { value: "standard", label: "قياسي (client/api — Ahminix/fastcard-style)" },
                       { value: "megaapi", label: "Fast API (مثل mega-game.net)" },
+                      { value: "canboso", label: "Canboso Buyer (telegram-buyer v2)" },
                     ]}
                     buttonClassName="py-3"
                   />
@@ -817,7 +818,7 @@ const AdminAhminixTab = ({ categories, subcategories, subSubCategories, fetchCat
                 <div>
                   <label className="text-xs font-bold text-gray-600 mb-1.5 block">رابط API Base URL <span className="text-red-400">*</span></label>
                   <input type="url"
-                    placeholder={providerFormData.provider_type === "megaapi" ? "https://example.com/api/fastapi" : "https://example.com/client/api"}
+                    placeholder={providerFormData.provider_type === "megaapi" ? "https://example.com/api/fastapi" : providerFormData.provider_type === "canboso" ? "https://canboso.com" : "https://example.com/client/api"}
                     value={providerFormData.base_url}
                     onChange={e => setProviderFormData(p => ({ ...p, base_url: e.target.value }))}
                     className="w-full bg-gray-50 border border-gray-200 rounded-lg px-4 py-3 text-sm outline-none focus:border-[var(--brand)] transition-colors font-mono text-xs" dir="ltr"/>
