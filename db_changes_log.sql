@@ -381,3 +381,6 @@ ALTER TABLE public.store_appearance
 ALTER TABLE public.store_appearance
   ADD COLUMN IF NOT EXISTS header_style text NOT NULL DEFAULT 'classic',
   ADD COLUMN IF NOT EXISTS store_name text NOT NULL DEFAULT '';
+
+-- store_appearance: الأسلوب العام للمتجر (classic | modern)
+ALTER TABLE public.store_appearance ADD COLUMN IF NOT EXISTS ui_style text NOT NULL DEFAULT 'classic';

@@ -221,6 +221,7 @@ export interface StoreAppearance {
   social_links?: { kind: string; url: string; label?: string }[];
   bottom_nav_style?: "classic" | "modern";
   header_style?: "classic" | "modern";
+  ui_style?: "classic" | "modern";
   store_name?: string;
 }
 

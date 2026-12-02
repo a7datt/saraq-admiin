@@ -66,6 +66,7 @@ const DEFAULT_SETTINGS = {
   social_links: [] as { kind: string; url: string; label: string }[],
   bottom_nav_style: "classic",
   header_style: "classic",
+  ui_style: "classic",
   store_name: "",
 };
 
@@ -363,6 +364,21 @@ const AdminAppearancePage = ({ adminFetch }: { adminFetch: any }) => {
           <RefreshCcw size={15} />
         </button>
       </div>
+
+      {/* ===== الأسلوب العام للمتجر ===== */}
+      <SectionCard defaultOpen icon={<Palette size={16} className="text-brand" />} title="الأسلوب العام للمتجر">
+        <div className="space-y-2">
+          <p className="text-xs font-bold text-gray-600">
+            الأسلوب القديم: المتجر كما هو حالياً. الأسلوب الجديد: تصميم مختلف للمتجر كاملاً (الهيدر، البحث، الحقول، القائمة الجانبية، صفحات الشحن والدفعات...) مع بقاء الأزرار السفلية حسب اختيارك أدناه. كل خيارات التخصيص الأخرى (الألوان، الأعمدة، البطاقات...) تعمل مع الأسلوبين.
+          </p>
+          <div className="grid grid-cols-2 gap-2">
+            {[{ val: "modern", label: "الأسلوب العام الجديد" }, { val: "classic", label: "الأسلوب العام القديم" }].map(opt => (
+              <button key={opt.val} onClick={() => { update("ui_style", opt.val); saveSettings({ ui_style: opt.val }); }}
+                className={`p-3 rounded-lg border text-[11px] font-bold transition-colors ${settings.ui_style === opt.val ? "bg-blue-50 border-[var(--brand)] text-[var(--brand)]" : "bg-gray-50 border-gray-100 text-gray-500"}`}>{opt.label}</button>
+            ))}
+          </div>
+        </div>
+      </SectionCard>
 
       {/* ===== A. الهوية البصرية ===== */}
       <SectionCard icon={<ImageIcon size={16} className="text-pink-500" />} title="الهوية البصرية">

@@ -39,6 +39,7 @@ export const DEFAULT_APPEARANCE: StoreAppearance = {
   social_links: [],
   bottom_nav_style: "classic",
   header_style: "classic",
+  ui_style: "classic",
   store_name: "",
 };
 

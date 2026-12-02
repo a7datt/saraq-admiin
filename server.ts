@@ -14954,7 +14954,7 @@ ${responseText}`);
         "marquee_enabled", "marquee_text",
         "font_scale", "font_size_cat", "font_size_sub", "font_size_subsub", "font_size_prod", "font_size_pay",
         "element_colors",
-        "category_search_enabled", "floating_support_enabled", "floating_social_enabled", "social_links", "bottom_nav_style", "header_style", "store_name",
+        "category_search_enabled", "floating_support_enabled", "floating_social_enabled", "social_links", "bottom_nav_style", "header_style", "store_name", "ui_style",
       ];
       const payload: any = { id: 1, updated_at: new Date().toISOString() };
       for (const key of allowed) if (req.body[key] !== undefined) payload[key] = req.body[key];
@@ -14998,6 +14998,9 @@ ${responseText}`);
 
       for (const k of ["category_search_enabled", "floating_support_enabled", "floating_social_enabled"]) {
         if (payload[k] !== undefined) payload[k] = !!payload[k];
+      }
+      if (payload.ui_style !== undefined && !["classic", "modern"].includes(payload.ui_style)) {
+        return res.status(400).json({ error: "الأسلوب العام غير صحيح" });
       }
       if (payload.header_style !== undefined && !["classic", "modern"].includes(payload.header_style)) {
         return res.status(400).json({ error: "نمط الهيدر غير صحيح" });
